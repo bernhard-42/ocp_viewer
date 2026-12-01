@@ -1,13 +1,28 @@
 # Changelog
 
-## unreleased
+## v1.4.0 (2026-12-01)
 
 - **Viewer changes**
+
+    - **Features**
+        - Agents: an agent CLI that runs MCP servers over stdio, Claude Code for example, can work with the user through the viewer: read what the user selected, mark faces and edges, read and change the view, render images and measure. Install `ocp-viewer-core[mcp]` into the environment the scripts run in and register `<python> -m ocp_viewer_core.mcp` with the agent, e.g. `claude mcp add --scope user ocp-viewer -- /path/to/python -m ocp_viewer_core.mcp` ([ocp-viewer-core's README](https://github.com/bernhard-42/ocp-viewer-core#agents-the-mcp-server))
+
+    - **Changes**
+        - `ocp_viewer` depends on `ocp-viewer-core[cli]>=1.3.0,<1.4.0` (was `>=1.2.0,<1.3.0`): ocp-viewer-core 1.3.0 brings the MCP server
+        - The page uses three-cad-viewer 5.2.2 (was 5.2.1) and ocp-viewer-core JavaScript 1.3.0 (was 1.2.0)
 
     - **Fixes**
         - A web page from another origin can no longer connect to the viewer's websocket. Only the viewer's own page (also behind an SSH forward) and Python clients, which send no `Origin` header, are accepted; any other page gets `403`. A viewer bound to loopback (the default) also refuses a page that reached it by a name other than `127.0.0.1`, `localhost` or `[::1]`, which stops DNS rebinding
         - The viewer writes a screenshot only to a file a Python call asked for (`save_screenshot`), once per request. Before, a client that only sent the answer could have the viewer write any content to any path
         - After a new model, `status()` no longer reports the double-click pick made on the previous model as `lastPick`
+
+- **Inherited changes**
+    - **from ocp-viewer-core 1.3.0** (was 1.2.0)
+        - The MCP server for agents, `python -m ocp_viewer_core.mcp`, installed with the extra `mcp`
+        - `edge_ids`, `face_ids` and `vertex_ids` in `ocp_viewer_core.selectors`: the viewer's indices of given build123d or CadQuery shapes, the inverse of `select_edges`, `select_faces` and `select_vertices`
+        - `status()` reports `model_seq`, the number of models the viewer has shown
+    - **from three-cad-viewer 5.2.2** (was 5.2.1)
+        - The agent's captures aim at the model's centre, look from any direction, frame given faces, edges or objects, zoom, and can copy the user's view; the user's hover highlight stays. Nothing changes in the user's own view
 
 ## v1.3.0 (2026-11-20)
 
