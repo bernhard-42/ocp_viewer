@@ -29,6 +29,7 @@ import mimetypes
 from http import HTTPStatus
 from pathlib import Path
 from string import Template
+from urllib.parse import urlsplit
 
 from websockets.datastructures import Headers
 from websockets.http11 import Response
@@ -36,6 +37,11 @@ from websockets.http11 import Response
 ROOT = Path(__file__).parent
 TEMPLATE = ROOT / "templates" / "viewer.html"
 STATIC = (ROOT / "static").resolve()
+
+# The loopback names: as a `--host` they mean the server is reachable from this
+# machine only, and in a Host header they are what a browser on this machine
+# (or behind an SSH forward) uses to reach it.
+LOOPBACK = ("127.0.0.1", "localhost", "::1")
 
 # The files the page cannot do without and the package does not own: copied in
 # from npm by `make assets`, gitignored, and therefore absent from a wheel
@@ -56,10 +62,13 @@ def respond(viewer, request):
     """Answer a plain HTTP request, or None to let the websocket handshake run.
 
     The `process_request` hook, with the viewer bound. A request that asks to
-    upgrade is the browser's websocket (or Python's), and is not ours.
+    upgrade is the browser's websocket (or Python's), and is not ours - unless
+    it comes from a page this server did not serve, which is refused here.
     """
     if request.headers.get("Upgrade", "").lower() == "websocket":
-        return None
+        if _upgrade_allowed(viewer, request.headers):
+            return None
+        return _response(HTTPStatus.FORBIDDEN, b"Forbidden\n", "text/plain; charset=utf-8")
 
     path = request.path.partition("?")[0]
     if path == "/":
@@ -69,6 +78,49 @@ def respond(viewer, request):
     if path.startswith("/static/"):
         return _asset(path[len("/static/") :])
     return _response(HTTPStatus.NOT_FOUND, b"Not found\n", "text/plain; charset=utf-8")
+
+
+def _upgrade_allowed(viewer, headers):
+    """Whether a websocket may be opened by whoever sent these headers.
+
+    Browsers let any page open a websocket to any address, this one included,
+    and say only in the Origin header whose page it is. Without this check a
+    page from anywhere could take the viewer page's place and receive the
+    user's models, or send screenshots to be written to disk.
+
+    - No Origin: not a browser. The Python clients - the core's websocket
+      client, in a user's script or the agent's MCP server - send none.
+    - An Origin: allowed only for the page this server served, i.e. when the
+      Origin names the address the request came to (the Host header). The
+      browser sets both from the address it used, so the page passes also
+      behind an SSH forward to another local port. A reverse proxy passes only
+      if it forwards the Host header unchanged, and, by the next rule, only to
+      a server started with a `--host` other than loopback.
+    - Bound to loopback, an Origin is also allowed only with a loopback name in
+      Host. Otherwise a name that resolves to 127.0.0.1 (DNS rebinding) would
+      make a foreign page same-origin with itself. A server started with
+      another `--host` was exposed on purpose, and any name may reach it.
+    """
+    origins = headers.get_all("Origin")
+    if len(origins) == 0:
+        return True
+    if len(origins) > 1:
+        return False
+
+    host = headers.get("Host", "").lower()
+    if host == "" or urlsplit(origins[0].lower()).netloc != host:
+        return False
+
+    if viewer.host in LOOPBACK:
+        return _hostname(host) in LOOPBACK
+    return True
+
+
+def _hostname(host):
+    """The name in a Host header, without the port; IPv6 without its brackets."""
+    if host.startswith("["):
+        return host[1:].partition("]")[0]
+    return host.partition(":")[0]
 
 
 def _page(viewer, request):

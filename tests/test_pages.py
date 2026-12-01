@@ -26,6 +26,52 @@ def test_a_websocket_upgrade_is_not_answered_here():
     assert pages.respond(Viewer({}), request("/", Upgrade="websocket")) is None
 
 
+# --- who may open the websocket ------------------------------------------
+
+
+def upgrade(viewer, **headers):
+    return pages.respond(viewer, request("/", Upgrade="websocket", **headers))
+
+
+def test_an_upgrade_without_an_origin_runs():
+    # Python's clients send no Origin; only a browser does.
+    assert upgrade(Viewer({})) is None
+
+
+@pytest.mark.parametrize(
+    "host",
+    ["127.0.0.1:3939", "localhost:3939", "[::1]:3939", "localhost:4000", "localhost"],
+)
+def test_the_page_may_upgrade_from_where_it_was_loaded(host):
+    # localhost:4000 is the page behind `ssh -L 4000:localhost:3939`; a Host
+    # without a port is the page on the scheme's default port.
+    assert upgrade(Viewer({}), Host=host, Origin=f"http://{host}") is None
+
+
+@pytest.mark.parametrize(
+    "origin",
+    ["https://evil.example", "http://127.0.0.1:3940", "http://localhost:3939", "null"],
+)
+def test_a_page_from_another_origin_may_not_upgrade(origin):
+    response = upgrade(Viewer({}), Origin=origin)
+    assert response.status_code == 403
+
+
+def test_a_loopback_server_refuses_a_page_that_reached_it_by_another_name():
+    # DNS rebinding: evil.example answered with 127.0.0.1, so its page is
+    # same-origin with itself and only the name gives it away.
+    response = upgrade(
+        Viewer({}), Host="evil.example:3939", Origin="http://evil.example:3939"
+    )
+    assert response.status_code == 403
+
+
+def test_a_server_the_user_exposed_takes_any_name_but_not_another_origin():
+    exposed = Viewer({"host": "0.0.0.0"})
+    assert upgrade(exposed, Host="cad.local:3939", Origin="http://cad.local:3939") is None
+    assert upgrade(exposed, Host="cad.local:3939", Origin="https://evil.example").status_code == 403
+
+
 def test_root_redirects_to_the_page():
     response = pages.respond(Viewer({}), request("/"))
     assert (response.status_code, response.headers["Location"]) == (302, "/viewer")

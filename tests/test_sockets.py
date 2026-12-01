@@ -11,6 +11,8 @@ import time
 import orjson
 import pytest
 from ocp_viewer_core.logo import logo
+from websockets.exceptions import InvalidStatus
+from websockets.sync.client import connect
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
 
@@ -129,22 +131,87 @@ def test_a_page_that_reconnects_is_served_again(standalone):
 # --- the browser's reports ------------------------------------------------
 
 
-def test_a_screenshot_from_the_browser_is_written_where_it_asked(standalone, tmp_path):
+def screenshot_reply(target):
+    data_url = "data:image/png;base64," + base64.b64encode(PNG).decode("ascii")
+    return "U:" + orjson.dumps(
+        {"command": "screenshot", "text": {"data": data_url, "filename": str(target)}}
+    ).decode("utf-8")
+
+
+def wait_for_file(path):
+    deadline = time.time() + 5
+    while not path.exists():
+        assert time.time() < deadline
+        time.sleep(0.01)
+
+
+def test_a_screenshot_from_the_browser_is_written_where_python_asked(standalone, tmp_path):
     r = standalone()
     target = tmp_path / "shot.png"
-    data_url = "data:image/png;base64," + base64.b64encode(PNG).decode("ascii")
     with r.browser() as browser:
-        browser.send(
-            "U:"
-            + orjson.dumps(
-                {"command": "screenshot", "text": {"data": data_url, "filename": str(target)}}
-            ).decode("utf-8")
-        )
-        deadline = time.time() + 5
-        while not target.exists():
-            assert time.time() < deadline
-            time.sleep(0.01)
+        r.python("C", {"type": "screenshot", "filename": str(target)})
+        browser.recv(timeout=5)
+        browser.send(screenshot_reply(target))
+        wait_for_file(target)
     assert target.read_bytes() == PNG
+
+
+def test_a_screenshot_nobody_asked_for_is_not_written(standalone, tmp_path, capsys):
+    r = standalone()
+    target = tmp_path / "planted.png"
+    with r.browser() as browser:
+        browser.send(screenshot_reply(target))
+        time.sleep(0.3)
+    assert not target.exists()
+    assert "not asked for" in capsys.readouterr().out
+
+
+def test_a_screenshot_is_written_once_per_request(standalone, tmp_path):
+    r = standalone()
+    target = tmp_path / "shot.png"
+    with r.browser() as browser:
+        r.python("C", {"type": "screenshot", "filename": str(target)})
+        browser.recv(timeout=5)
+        browser.send(screenshot_reply(target))
+        wait_for_file(target)
+        target.unlink()
+        browser.send(screenshot_reply(target))
+        time.sleep(0.3)
+    assert not target.exists()
+
+
+# --- who may connect --------------------------------------------------------
+
+
+def test_a_page_from_another_origin_cannot_connect(standalone):
+    r = standalone()
+    with pytest.raises(InvalidStatus) as refused:
+        with connect(r.url, origin="https://evil.example"):
+            pass
+    assert refused.value.response.status_code == 403
+    assert r.viewer.browser is None
+
+
+def test_the_page_from_this_server_connects(standalone):
+    r = standalone()
+    with connect(r.url, origin=r.http) as ws:
+        ws.send("L:{}")
+        r.wait(lambda v: v.browser is not None)
+
+
+# --- a new model ------------------------------------------------------------
+
+
+def test_a_new_model_drops_the_pick_of_the_previous_one(standalone):
+    r = standalone()
+    pick = {"path": "/Group/box/faces/faces_0", "seq": 1}
+    with r.browser() as browser:
+        browser.send(status_update({"lastPick": pick, "pick_seq": 1}))
+        r.wait(lambda v: v.status.get("lastPick") == pick)
+        r.python("D", {"type": "data", "model": "new"})
+        browser.recv(timeout=5)
+        r.wait(lambda v: "lastPick" not in v.status)
+    assert r.viewer.status["pick_seq"] == 1
 
 
 def test_log_and_started_are_printed_in_debug_only(standalone, capsys):

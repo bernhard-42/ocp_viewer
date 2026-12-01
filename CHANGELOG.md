@@ -1,5 +1,14 @@
 # Changelog
 
+## unreleased
+
+- **Viewer changes**
+
+    - **Fixes**
+        - A web page from another origin can no longer connect to the viewer's websocket. Only the viewer's own page (also behind an SSH forward) and Python clients, which send no `Origin` header, are accepted; any other page gets `403`. A viewer bound to loopback (the default) also refuses a page that reached it by a name other than `127.0.0.1`, `localhost` or `[::1]`, which stops DNS rebinding
+        - The viewer writes a screenshot only to a file a Python call asked for (`save_screenshot`), once per request. Before, a client that only sent the answer could have the viewer write any content to any path
+        - After a new model, `status()` no longer reports the double-click pick made on the previous model as `lastPick`
+
 ## v1.3.0 (2026-11-20)
 
 - **Viewer changes**

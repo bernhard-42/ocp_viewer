@@ -22,6 +22,8 @@ server.
 # limitations under the License.
 #
 
+import threading
+
 from ocp_viewer_core.backend import ViewerBackend
 
 from .settings import resolve
@@ -50,6 +52,13 @@ class Viewer:
         # config call that the logo is still on screen.
         self.splash = True
 
+        # The files Python asked screenshots for and the page has not answered
+        # yet, one entry per request. A list, because two requests for one file
+        # are two answers. The lock, because the request and the answer are
+        # handled on two connections, and so on two threads.
+        self._screenshots = []
+        self._screenshots_lock = threading.Lock()
+
         # No transport: the backend computes and returns, and `sockets._update`
         # - which already holds the browser's socket - is what delivers.
         self.backend = ViewerBackend()
@@ -63,6 +72,19 @@ class Viewer:
             "\nNo browser registered. Please open the viewer in a browser "
             "or refresh the viewer page\n"
         )
+
+    def ask_screenshot(self, filename):
+        """Record that Python asked for a screenshot into `filename`."""
+        with self._screenshots_lock:
+            self._screenshots.append(filename)
+
+    def take_screenshot(self, filename):
+        """Whether a screenshot into `filename` was asked for; the request is used up."""
+        with self._screenshots_lock:
+            if filename in self._screenshots:
+                self._screenshots.remove(filename)
+                return True
+            return False
 
     def reconfigure(self):
         """Re-read the settings, for a client asking what they are now."""

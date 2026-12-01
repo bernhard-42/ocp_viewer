@@ -108,8 +108,16 @@ def _command(viewer, ws, payload):
         viewer.log("Received config command")
         ws.send(orjson.dumps(viewer.reconfigure()))
 
-    elif isinstance(cmd, dict) and cmd.get("type") in ("screenshot", "set_relative_time"):
-        viewer.log(f"Received {cmd['type']} command")
+    elif isinstance(cmd, dict) and cmd.get("type") == "screenshot":
+        viewer.log("Received screenshot command")
+        # Recorded before the relay, so a fast answer finds it.
+        filename = cmd.get("filename")
+        viewer.ask_screenshot(filename)
+        if not _to_browser(viewer, payload):
+            viewer.take_screenshot(filename)
+
+    elif isinstance(cmd, dict) and cmd.get("type") == "set_relative_time":
+        viewer.log("Received set_relative_time command")
         _to_browser(viewer, payload)
 
 
@@ -119,6 +127,11 @@ def _model(viewer, ws, payload):
     if _to_browser(viewer, payload):
         # The logo is on screen until the first model that is not it.
         viewer.splash = False
+        # The page forgets the last pick with a new model (ocp-viewer-core
+        # js/src/page.js, `delete status.lastPick`), and its next report simply
+        # lacks the key. `record` merges reports, so the old pick would stay
+        # here and be answered to `status()` as a pick on the new model.
+        viewer.status.pop("lastPick", None)
 
 
 def _config(viewer, ws, payload):
@@ -134,7 +147,17 @@ def _update(viewer, ws, payload):
     command = message.get("command")
 
     if command == "screenshot":
-        save_png_data_url(message["text"]["data"], message["text"]["filename"])
+        filename = message["text"]["filename"]
+        # Only the answer to a screenshot Python asked for is written: the page
+        # names the file, and without the request on record a client that only
+        # answers could choose both the path and the bytes. A client that sends
+        # the request too still can; only a page is kept out, by the Origin
+        # check in `pages.py`. On loopback such a client runs as the user
+        # anyway; a server started with another `--host` trusts its network.
+        if viewer.take_screenshot(filename):
+            save_png_data_url(message["text"]["data"], filename)
+        else:
+            print(f"Warning: a screenshot Python has not asked for was dropped: {filename!r}")
     elif command == "log":
         viewer.log("[log]", message["text"])
     elif command == "started":
